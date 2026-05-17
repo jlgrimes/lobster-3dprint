@@ -1,52 +1,134 @@
 # Lobster 3D Print Workflows
 
-Reusable Lobster workflows for local, safe 3D-print automation with CuraEngine + Klipper/Moonraker (OctoPrint legacy kept for fallback only).
+Reusable [Lobster](https://github.com/) workflows for local, safe 3D-print automation with CuraEngine + Klipper/Moonraker. OctoPrint workflows are kept as a deprecated fallback.
 
-## Included workflows
+Dry-run is the default on every workflow that can move a printer. Nothing prints unless you explicitly pass `dryRun=false` and `startPrint=true`.
 
-- `workflows/find_model.lobster`
-  - Search a JSON model catalog (local file or URL).
-- `workflows/generate_model.lobster`
-  - Build a parametric OpenSCAD/CadQuery/Blender model command/source (dry-run by default), emit deterministic `modelSignature` + `sourceSha256`, support deterministic prompt-to-model mapping (including explicit dimension hints like `42x17x9`, `42mm x 17mm x 9mm`, `42mm by 17mm by 9mm`, `4x2x1in`, `width=40 depth=15 h=8`, box shorthand `w=40 d=15 h=8`, cylinder shorthand `30x12mm`, `3cm x 1.2cm`, `3cm by 1.2cm`, `d=30 h=12cm`, compact forms like `d30 h12` / `r4 h10`, or `radius=4`), expose `radialSegments` for deterministic cylinder tessellation control across OpenSCAD/Blender, keep explicit dimensions unscaled by adjective tokens (`small`, `tall`, etc.), and optionally write source to an explicit `sourcePath` (extension must match backend) before STL generation.
-- `workflows/slice_and_print.lobster`
-  - Resolve Cura profile settings and run (or dry-run) slicing.
-- `workflows/print_from_url.lobster`
-  - **Preferred**: download G-code from URL and upload to Moonraker (`gcodes`), with optional immediate start.
-- `workflows/print_request.lobster`
-  - **Preferred** end-to-end wrapper: model source -> slice -> upload to Moonraker -> optional start gate.
-- `workflows/print_from_url_octoprint.lobster`
-  - **Deprecated** OctoPrint-only fallback.
-- `workflows/print_request_octoprint.lobster`
-  - **Deprecated** OctoPrint-only fallback.
-
-## Safety defaults
-
-- Dry-run is the default on key flows.
-- `print_from_url` uploads only unless `startPrint=true`.
-- `print_request` uploads only unless `startPrint=true` (or legacy alias `confirmStart=true`).
+---
 
 ## Requirements
 
-- Node + Lobster CLI (`node ./bin/lobster.js` in your lobster repo)
-- Python 3
-- CuraEngine
-- Moonraker (Klipper) for preferred `dryRun=false` upload/start
-- Optional OctoPrint API key only if using deprecated `*_octoprint` workflows
+You'll need these installed and reachable from wherever you run the Lobster CLI (typically your workstation, but it can also run on the Pi).
+
+| Component | Why | Notes |
+|---|---|---|
+| **Node.js** (16+) | Runs the Lobster CLI | `node ./bin/lobster.js` is the entrypoint these workflows expect. |
+| **Lobster CLI** | Workflow runner | Clone/install separately. These files go into its `workflows/` dir, or point `LOBSTER_BIN` at it. |
+| **Python 3** (3.9+) | Each `.lobster` step shells into a heredoc Python block | Standard library only — no `pip install` needed. |
+| **CuraEngine** | Slicer | Install via your package manager (`brew install cura-engine`, `apt install cura-engine`) or grab the binary from Ultimaker. Must be on `PATH` or set `curaEngineBin`. |
+| **Cura resources** (machine definitions) | CuraEngine needs `definitions/` and `extruders/` from the Cura repo to slice for a specific printer | Installed via `scripts/install_cura_resources.sh` (see Setup). |
+| **Moonraker** (Klipper) | Target for upload/start when `dryRun=false` | Must be reachable at `moonrakerUrl` (default `http://127.0.0.1:7125`). |
+| **A Cura profile `.cfg`** | Per-printer slicing settings | You provide this — see Setup step 3. |
+
+**Optional:**
+
+- **OctoPrint + API key** — only if you want to use the deprecated `*_octoprint` workflows.
+- **Home Assistant** — only if you want `printerPowerMode=homeassistant` to gate prints on a smart switch.
+
+---
 
 ## Setup
 
-1. Copy these files into your `lobster/workflows/` directory.
-2. Install Cura resources (machine definitions):
+### 1. Drop these workflows into your Lobster repo
+
+```bash
+cp -R workflows/* /path/to/lobster/workflows/
+```
+
+Or skip the copy and point Lobster at this repo directly by setting `LOBSTER_BIN=/path/to/lobster/bin/lobster.js`.
+
+### 2. Install Cura machine definitions
 
 ```bash
 ./scripts/install_cura_resources.sh
 ```
 
-3. Put your Cura profile `.cfg` files somewhere local (for example `workflows/profiles/<name>/`).
+This sparse-clones `Ultimaker/Cura` (tag `4.13.1` by default; override with `CURA_TAG=<tag>`) into `workflows/cura-resources/`. That directory is gitignored.
 
-## Example usage
+Then either pass `curaEngineSearchPath=...` per run, or export it:
 
-### Plan parametric model generation only
+```bash
+export CURA_ENGINE_SEARCH_PATH="$PWD/workflows/cura-resources"
+```
+
+### 3. Add at least one Cura profile
+
+Put your printer's Cura profile `.cfg` file somewhere on disk, e.g.:
+
+```bash
+mkdir -p workflows/profiles/my_printer
+cp ~/path/to/my_profile.cfg workflows/profiles/my_printer/
+```
+
+You'll reference it by name + search dir at runtime:
+
+```
+--args-json '{"profile":"my_profile","profileSearchDir":"workflows/profiles/my_printer"}'
+```
+
+Or export `CURA_PROFILE_SEARCH_DIR` to skip passing it each time.
+
+### 4. (If using Moonraker) confirm it's reachable
+
+```bash
+curl -s http://<pi-host>:7125/printer/info | head
+```
+
+If Moonraker lives somewhere other than `127.0.0.1:7125`, pass `moonrakerUrl=http://<host>:7125` per run.
+
+### 5. (Optional) wire up Home Assistant power gating
+
+If your printer is on a smart switch and you want workflows to refuse to start when it's off:
+
+```bash
+export HOME_ASSISTANT_TOKEN="<long-lived-access-token>"
+```
+
+Then pass `printerPowerMode=homeassistant` and `homeAssistantEntityId=switch.printer_power` at run time. **Never commit the token.**
+
+### 6. (Optional, deprecated) OctoPrint
+
+If you must use the OctoPrint fallback workflows:
+
+```bash
+export OCTOPRINT_API_KEY="<your-key>"
+```
+
+---
+
+## Verify the install
+
+Smoke-test every workflow in dry-run mode — no slicing, no uploading, no printing:
+
+```bash
+./scripts/validate_dryrun.py
+```
+
+Run the helper-level unit tests:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+---
+
+## Workflows
+
+| File | Purpose |
+|---|---|
+| `workflows/find_model.lobster` | Search a JSON model catalog (local file or URL). |
+| `workflows/generate_model.lobster` | Build a parametric OpenSCAD/CadQuery/Blender model from a prompt + dimensions. Deterministic `modelSignature` + `sourceSha256`. |
+| `workflows/slice_and_print.lobster` | Resolve Cura profile + run CuraEngine. |
+| `workflows/print_from_url.lobster` | **Preferred.** Download G-code and upload to Moonraker `gcodes`; optional immediate start. |
+| `workflows/print_request.lobster` | **Preferred end-to-end.** model -> slice -> upload to Moonraker -> optional start gate. |
+| `workflows/print_from_url_octoprint.lobster` | Deprecated OctoPrint fallback. |
+| `workflows/print_request_octoprint.lobster` | Deprecated OctoPrint fallback. |
+
+---
+
+## Usage examples
+
+### Plan a parametric model (dry-run)
 
 ```bash
 node ./bin/lobster.js run --file workflows/generate_model.lobster --args-json '{
@@ -59,7 +141,7 @@ node ./bin/lobster.js run --file workflows/generate_model.lobster --args-json '{
 }'
 ```
 
-### Plan only (model lookup + slicing + Moonraker upload plan)
+### Plan a full request (find + slice + upload), no side effects
 
 ```bash
 node ./bin/lobster.js run --file workflows/print_request.lobster --args-json '{
@@ -70,7 +152,7 @@ node ./bin/lobster.js run --file workflows/print_request.lobster --args-json '{
 }'
 ```
 
-### Slice + upload (no start)
+### Slice and upload to Moonraker (no start)
 
 ```bash
 node ./bin/lobster.js run --file workflows/print_request.lobster --args-json '{
@@ -82,7 +164,7 @@ node ./bin/lobster.js run --file workflows/print_request.lobster --args-json '{
 }'
 ```
 
-### Start print
+### Slice, upload, and start the print
 
 ```bash
 node ./bin/lobster.js run --file workflows/print_request.lobster --args-json '{
@@ -94,12 +176,27 @@ node ./bin/lobster.js run --file workflows/print_request.lobster --args-json '{
 }'
 ```
 
+---
+
+## Safety defaults
+
+- `dryRun=true` on every key flow until explicitly disabled.
+- `print_from_url` and `print_request` only upload — they will not start a print unless `startPrint=true` (legacy alias `confirmStart=true`).
+- `print_request` fails fast with structured JSON errors on: missing `profile`, non-http(s) `modelUrl`, model download failure, nested workflow failure.
+
+## Environment variables
+
+| Var | Used when | Purpose |
+|---|---|---|
+| `LOBSTER_BIN` | always (optional) | Absolute path to `bin/lobster.js`. Auto-discovered if unset. |
+| `CURA_ENGINE_SEARCH_PATH` | slicing | Where CuraEngine looks for machine definitions/extruders. |
+| `CURA_PROFILE_SEARCH_DIR` | slicing | Default profile search directory. |
+| `OCTOPRINT_API_KEY` | OctoPrint fallback only | Required when those workflows run with `dryRun=false`. |
+| `HOME_ASSISTANT_TOKEN` | `printerPowerMode=homeassistant` | Long-lived access token. |
+| `HOME_ASSISTANT_URL` | `printerPowerMode=homeassistant` | Override the HA base URL (default `http://127.0.0.1:8123`). |
+
 ## Notes
 
-- Keep secrets out of repo (no tokens/API keys, no local auth files).
-- `CURA_ENGINE_SEARCH_PATH` and `CURA_PROFILE_SEARCH_DIR` env vars are supported.
-- `slice_and_print` requires both `modelPath` and `profile`; it fails fast with structured errors when either is missing.
-- `print_request` auto-discovers `bin/lobster.js` and falls back to `lobster` on PATH; if needed, set `LOBSTER_BIN=/absolute/path/to/bin/lobster.js`.
-- `print_request` now fails fast with structured errors for missing `profile`, invalid non-http(s) `modelUrl`, model download failures, and nested workflow failures (`find_model` / `slice_and_print`).
-- Run `./scripts/validate_dryrun.py` to smoke-test `find_model`, `generate_model`, `slice_and_print`, `print_from_url`, and `print_request` without triggering any real print job (includes parametric OpenSCAD command reproducibility checks, Cura profile/definition resolution, malformed override error-path validation, and multi-directory search-path parsing checks).
-- Run `python3 -m unittest discover -s tests -v` for helper-level parser/merge/normalization coverage (`workflows/scripts/cura_profile_to_cli.py`).
+- Keep secrets out of the repo. All tokens/keys are read from env vars only.
+- The included `.gitignore` already excludes `workflows/profiles/`, `workflows/cura-resources/`, and Python caches.
+- Default URLs are loopback (`127.0.0.1`) — override per run if Moonraker/OctoPrint/HA aren't on the same host.

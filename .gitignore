@@ -1,0 +1,4 @@
+workflows/cura-resources/
+workflows/profiles/
+*.pyc
+__pycache__/
